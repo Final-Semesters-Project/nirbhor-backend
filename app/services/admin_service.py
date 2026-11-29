@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from loguru import logger
 from app.core.cache import UserCacheService
+from app.core.geo import to_lat_lng
 from app.core.integrity_error_parser import parse_integrity_error
 from app.core.paginator import paginate
 from app.models.provider_profile_model import VerificationStatus
@@ -16,6 +17,8 @@ from app.repositories.provider_repository import ProviderRepository
 from app.repositories.super_admin_repository import SuperAdminRepository
 from app.schemas.admin_schema import (
     AdminDashboardResponse,
+    ProviderProfileDetailForAdmin,
+    SeekerProfileDetailForAdmin,
     VerificationListItem,
     VerificationActionSchema,
     VerificationActionResponse,
@@ -89,23 +92,6 @@ class AdminService:
                 verification_status=profile.verification_status.value,
                 submitted_at=profile.updated_at or profile.created_at,
             )
-
-        # These are for non-paginated results
-        # rows = await repo.get_pending_verifications()
-        # return [
-        #     VerificationListItem(
-        #         user_id=user.id,
-        #         name=user.name_en,
-        #         phone=user.phone_en,
-        #         photo_url=profile.photo_url,
-        #         nid_url_front=AdminService.get_signed_nid_url(profile.nid_url_front),
-        #         nid_url_back=AdminService.get_signed_nid_url(profile.nid_url_back),
-        #         verification_level=profile.verification_level.value,
-        #         verification_status=profile.verification_status.value,
-        #         submitted_at=profile.updated_at or profile.created_at,
-        #     )
-        #     for user, profile in rows
-        # ]
 
         return await paginate(
             db=db,
@@ -279,22 +265,6 @@ class AdminService:
                 created_at=report.created_at,
             )
 
-        # for non-paginated results
-        # rows = await repo.get_reports(status_filter)
-        # return [
-        #     ReportListItem(
-        #         report_id=report.id,
-        #         reporter_name=reporter.name_en,
-        #         reported_user_name=reported.name_en,
-        #         reported_user_role=reported.role.value,
-        #         reason=report.reason,
-        #         status=report.status.value,
-        #         booking_id=report.booking_id,
-        #         created_at=report.created_at,
-        #     )
-        #     for report, reporter, reported in rows
-        # ]
-
         return await paginate(
             db=db,
             stmt=repo.get_reports_stmt(status_filter),
@@ -390,22 +360,6 @@ class AdminService:
                 created_at=row.created_at,
             )
 
-        # These are for non-paginated results
-        # users = await repo.get_users(role_filter, is_active_filter)
-        # return [
-        #     AdminUserListItem(
-        #         user_id=u.id,
-        #         name_en=u.name_en,
-        #         name_bn=u.name_bn,
-        #         phone=u.phone_en,
-        #         role=u.role,
-        #         is_active=u.is_active,
-        #         last_active_at=u.last_active_at,
-        #         created_at=u.created_at,
-        #     )
-        #     for u in users
-        # ]
-
         return await paginate(
             db=db,
             stmt=repo.get_users_stmt(role_filter, is_active_filter),
@@ -427,6 +381,45 @@ class AdminService:
         user = data["user"]
         profile = data["profile"]
 
+        provider_profile_detail = None
+        seeker_profile_detail = None
+
+        if user.role == Role.PROVIDER and profile:
+            point = to_lat_lng(profile.base_location) if profile else None
+
+            lat, lng = point if point else (None, None)
+
+            provider_profile_detail = ProviderProfileDetailForAdmin(
+                total_bookings=data["total_bookings"],
+                average_rating=profile.average_rating,
+                verification_level=profile.verification_level.value,
+                verification_status=profile.verification_status.value,
+                ai_review_summary_en=profile.ai_review_summary_en,
+                ai_review_summary_bn=profile.ai_review_summary_bn,
+                has_smartphone=profile.has_smartphone,
+                latitude=lat,
+                longitude=lng,
+                base_address=profile.base_address,
+                nid_url_back=AdminService.get_signed_nid_url(
+                    profile.nid_back_public_id) if profile.nid_back_public_id else None,
+                nid_url_front=AdminService.get_signed_nid_url(
+                    profile.nid_front_public_id) if profile.nid_front_public_id else None,
+                photo_url=profile.photo_url,
+                warning_status=profile.warning_status,
+                working_radius_km=profile.working_radius_km,
+            )
+
+        if user.role == Role.SEEKER and profile:
+            point = to_lat_lng(profile.home_location) if profile else None
+
+            lat, lng = point if point else (None, None)
+            seeker_profile_detail = SeekerProfileDetailForAdmin(
+                photo_url=profile.photo_url,
+                latitude=lat,
+                longitude=lng,
+                home_address=profile.home_address,
+            )
+
         return AdminUserDetail(
             user_id=user.id,
             name_en=user.name_en,
@@ -436,21 +429,7 @@ class AdminService:
             is_active=user.is_active,
             last_active_at=user.last_active_at,
             created_at=user.created_at,
-            total_bookings=data["total_bookings"],
-            average_rating=profile.average_rating if profile else None,
-            verification_level=profile.verification_level.value if profile else None,
-            verification_status=profile.verification_status.value if profile else None,
-            ai_review_summary_en=profile.ai_review_summary_en if profile else None,
-            ai_review_summary_bn=profile.ai_review_summary_bn if profile else None,
-            has_smartphone=profile.has_smartphone if profile else None,
-            base_location=profile.base_location if profile else None,
-            nid_url_back=AdminService.get_signed_nid_url(
-                profile.nid_back_public_id) if profile.nid_back_public_id else None,
-            nid_url_front=AdminService.get_signed_nid_url(
-                profile.nid_front_public_id) if profile.nid_front_public_id else None,
-            photo_url=profile.photo_url if profile else None,
-            warning_status=profile.warning_status if profile else None,
-            working_radius_km=profile.working_radius_km if profile else None,
+            user_profile=seeker_profile_detail if user.role == Role.SEEKER else provider_profile_detail
         )
 
     @staticmethod

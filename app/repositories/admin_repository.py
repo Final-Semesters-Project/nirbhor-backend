@@ -4,6 +4,7 @@ from typing import Sequence
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from app.models.seeker_profile_model import SeekerProfile
 from app.repositories.base_repository import BaseRepository
 from sqlalchemy import and_, case, select, func
 from app.models.user_model import User, Role
@@ -233,6 +234,8 @@ class AdminRepository(BaseRepository):
         if user.role == Role.PROVIDER:
             profile = await self.db.get(ProviderProfile, user_id)
 
+        if user.role == Role.SEEKER:
+            profile = await self.db.get(SeekerProfile, user_id)
         return {
             "user": user,
             "total_bookings": total_bookings or 0,
