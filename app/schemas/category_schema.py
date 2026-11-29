@@ -15,3 +15,8 @@ class CategoryResponse(BaseModel):
     name: str   # localized
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CategoryUpdateSchema(BaseModel):
+    name_en: str | None = Field(None, description="Category name in English")
+    name_bn: str | None = Field(None, description="Category name in Bangla")

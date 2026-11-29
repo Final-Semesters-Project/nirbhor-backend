@@ -4,7 +4,7 @@ from app.api.dependencies import get_current_admin_or_super_admin
 from app.core.i18n import get_lang
 from app.db.session import get_db_session
 from app.models.user_model import User
-from app.schemas.category_schema import CategoryCreateSchema, CategoryResponse
+from app.schemas.category_schema import CategoryCreateSchema, CategoryResponse, CategoryUpdateSchema
 from app.services.category_service import CategoryService
 
 
@@ -32,3 +32,16 @@ async def get_categories(
 ):
     """All categories for the seeker home page dropdown."""
     return await CategoryService.get_all_categories(db=db, lang=lang)
+
+
+@router.patch("/{category_id}")
+async def update_category(
+    category_id: int,
+    data: CategoryUpdateSchema,
+    current_user: User = Depends(get_current_admin_or_super_admin),
+    db: AsyncSession = Depends(get_db_session),
+    lang: str = Depends(get_lang),
+):
+    return await CategoryService.update_category(
+        category_id=category_id, data=data, db=db, lang=lang
+    )
