@@ -8,7 +8,7 @@ from app.core.integrity_error_parser import parse_integrity_error
 from app.models.category_model import Category
 from app.models.skill_model import Skill
 from app.repositories.skill_repository import SkillRepository
-from app.schemas.skill_schema import SkillCreateSchema, SkillResponseSchema, SkillUpdateSchema
+from app.schemas.skill_schema import SkillCreateSchema, SkillResponseSchema, SkillResponseSchemaForAdmin, SkillUpdateSchema
 from fastapi import HTTPException, status
 
 
@@ -109,6 +109,18 @@ class SkillService:
                 category_id=s.category_id,
             )
             for s in skills
+        ]
+
+    @staticmethod
+    async def get_all_skills_for_admin(
+        category_id: int, db: AsyncSession
+    ) -> list[SkillResponseSchemaForAdmin]:
+        repo = SkillRepository(db)
+        skills = await repo.get_skills_by_category(category_id=category_id)
+
+        return [
+            SkillResponseSchemaForAdmin.model_validate(skill)
+            for skill in skills
         ]
 
     @staticmethod

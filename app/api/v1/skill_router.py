@@ -8,6 +8,7 @@ from app.models.user_model import User
 from app.schemas.skill_schema import (
     SkillCreateSchema,
     SkillResponseSchema,
+    SkillResponseSchemaForAdmin,
     SkillUpdateSchema
 )
 from app.services.skill_service import SkillService
@@ -39,6 +40,17 @@ async def get_skills_by_category(
     return await SkillService.get_skills_by_category(
         category_id=category_id, db=db, lang=lang
     )
+
+
+@router.get("/admin/{category_id}/skills", response_model=list[SkillResponseSchemaForAdmin])
+async def get_skills_for_admin(
+    category_id: int,
+    current_user: User = Depends(get_current_admin_or_super_admin),
+    db: AsyncSession = Depends(get_db_session),
+    # lang: str = Depends(get_lang),
+):
+    """All categories for the seeker home page dropdown."""
+    return await SkillService.get_all_skills_for_admin(category_id=category_id, db=db)
 
 
 @router.patch("/{skill_id}")
