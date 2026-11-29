@@ -15,6 +15,7 @@ MESSAGES = {
         "invalid_working_radius": "Working radius must be between 1 and 5 km",
         "skill_creation_failed": "Skill creation failed. Please try again.",
         "skill_created": "Skill created successfully.",
+        "skill_updated": "Skill updated successfully.",
         "skill_not_found.": "Skill not found.",
         "category_not_found": "Category not found.",
         "category_creation_failed": "Category creation failed. Please try again.",
@@ -116,6 +117,7 @@ MESSAGES = {
 
     },
     "bn": {
+        "skill_updated": "স্কিল পরিবর্তন সফল হয়েছে।",
         "no_fields_to_update": "কোনো ফিল্ড পরিবর্তন করা হয়নি।",
         "broadcast_cannot_complete": "আপনি শুধুমাত্র আপনার জরুরী কাজটিই সম্পন্ন করতে পারবেন।",
         "broadcast_cancel_not_allowed": "শুধু আপনার গ্রহণ করা কাজই বাতিল করা যায়।",

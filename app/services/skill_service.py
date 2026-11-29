@@ -8,7 +8,7 @@ from app.core.integrity_error_parser import parse_integrity_error
 from app.models.category_model import Category
 from app.models.skill_model import Skill
 from app.repositories.skill_repository import SkillRepository
-from app.schemas.skill_schema import SkillCreateSchema, SkillResponseSchema
+from app.schemas.skill_schema import SkillCreateSchema, SkillResponseSchema, SkillUpdateSchema
 from fastapi import HTTPException, status
 
 
@@ -110,3 +110,43 @@ class SkillService:
             )
             for s in skills
         ]
+
+    @staticmethod
+    async def update_skill(
+        skill_id: int,
+        data: SkillUpdateSchema,
+        db: AsyncSession,
+        lang: str
+    ) -> dict:
+        repo = SkillRepository(db)
+
+        # check if skill already exists
+        skill = await repo.get_by_numbered_id(id=skill_id)
+
+        if not skill:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=t("skill_not_found", lang),
+            )
+
+        if data.category_id:
+            category = await repo.get_by_numbered_id(data.category_id)
+            if not category:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=t("category_not_found", lang),
+                )
+
+        data_dict = data.model_dump(exclude_unset=True)
+
+        if not data_dict:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=t("no_fields_to_update", lang),
+            )
+
+        await repo.update(instance=skill, **data_dict)
+        await db.commit()
+        return {
+            "message": t("skill_updated", lang),
+        }
