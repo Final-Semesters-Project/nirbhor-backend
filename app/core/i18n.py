@@ -15,8 +15,11 @@ MESSAGES = {
         "invalid_working_radius": "Working radius must be between 1 and 5 km",
         "skill_creation_failed": "Skill creation failed. Please try again.",
         "skill_created": "Skill created successfully.",
+        "skill_updated": "Skill updated successfully.",
         "skill_not_found.": "Skill not found.",
+        "category_not_found": "Category not found.",
         "category_creation_failed": "Category creation failed. Please try again.",
+        "no_fields_to_update": "No fields to update.",
         "invalid_skill": "One or more selected skills do not exist.",
         "invalid_skill_ids": "One or more selected skill IDs do not exist.",
         "invalid_category": "Selected category does not exist.",
@@ -114,6 +117,8 @@ MESSAGES = {
 
     },
     "bn": {
+        "skill_updated": "স্কিল পরিবর্তন সফল হয়েছে।",
+        "no_fields_to_update": "কোনো ফিল্ড পরিবর্তন করা হয়নি।",
         "broadcast_cannot_complete": "আপনি শুধুমাত্র আপনার জরুরী কাজটিই সম্পন্ন করতে পারবেন।",
         "broadcast_cancel_not_allowed": "শুধু আপনার গ্রহণ করা কাজই বাতিল করা যায়।",
         "broadcast_cancelled_by_provider": "আপনি এই জরুরি কাজটি বাতিল করেছেন।",
@@ -152,6 +157,7 @@ MESSAGES = {
         "integrity_error": "ডেটা ত্রুটি। আপনার ইনপুট পরীক্ষা করুন।",
         "existing_skill": "এই দক্ষতা ইতিমধ্যে বিদ্যমান।",
         "booking_not_found": "বুকিং পাওয়া যায়নি।",
+        "category_not_found": "বিভাগটি খুঁজে পাওয়া যায়নি।",
         "reported_user_not_found": "রিপোর্ট করা ব্যবহারকারীকে খুঁজে পাওয়া যায়নি।",
         "reporter_not_found": "প্রতিবেদককে খুঁজে পাওয়া যায়নি।",
         "provider_not_found": "সরবরাহকারী খুঁজে পাওয়া যায়নি।",
