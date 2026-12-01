@@ -351,9 +351,9 @@ class NotificationService:
 
         title = "যাচাইকরণ সম্পন্ন!" if preferred_lang == "bn" else "Verified!"
         body = (
-            "আপনার অ্যাকাউন্ট যাচাই হয়েছে। এখন আপনি ব্লু টিক পাবেন।"
+            "আপনার অ্যাকাউন্ট যাচাইকরণ সম্পন্ন হয়েছে।"
             if preferred_lang == "bn"
-            else "Your account is now verified. You have a blue tick."
+            else "Your account is now verified."
         )
 
         await NotificationService._send(

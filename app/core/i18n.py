@@ -114,9 +114,11 @@ MESSAGES = {
         "broadcast_cancel_not_allowed": "Only a job you have accepted can be cancelled.",
         "broadcast_cancelled_by_provider": "You have cancelled this urgent job.",
         "broadcast_cannot_complete": "You can only complete a job you have accepted.",
+        "verification_status_update_failed": "Verification status update failed.",
 
     },
     "bn": {
+        "verification_status_update_failed": "স্ট্যাটাস পরিবর্তন সফল হয়নি।",
         "skill_updated": "স্কিল পরিবর্তন সফল হয়েছে।",
         "no_fields_to_update": "কোনো ফিল্ড পরিবর্তন করা হয়নি।",
         "broadcast_cannot_complete": "আপনি শুধুমাত্র আপনার জরুরী কাজটিই সম্পন্ন করতে পারবেন।",
