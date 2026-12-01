@@ -18,7 +18,7 @@ from app.models.user_model import User
 @dataclass
 class BroadcastClaimNotificationData:
     """Everything needed to notify the seeker after a successful claim."""
-    seeker_fcm_token: str | None
+    seeker_fcm_tokens: list[str]
     seeker_preferred_lang: str
     provider_name_en: str
     provider_name_bn: str
@@ -196,36 +196,40 @@ class UrgentBroadcastRepository:
         """
         SeekerUser = aliased(User, name="seeker_user")
         ProviderUser = aliased(User, name="provider_user")
+        SeekerFCM = aliased(FCMToken, name="seeker_fcm")
 
         result = await self.db.execute(
             select(
-                FCMToken.token.label("seeker_fcm_token"),
-                SeekerUser.preferred_lang,
+                SeekerFCM.token.label("seeker_fcm_token"),
+                SeekerUser.preferred_lang.label("seeker_preferred_lang"),
                 ProviderUser.name_en.label("provider_name_en"),
                 ProviderUser.name_bn.label("provider_name_bn"),
             )
             .select_from(SeekerUser)
-            # Get seeker user row
-            # .join(SeekerUser,   SeekerUser.id == seeker_id)
-            # Get provider user row
             .join(ProviderUser, ProviderUser.id == provider_id)
-            # LEFT JOIN FCMToken — seeker might not have a token registered
             .outerjoin(
-                FCMToken,
-                (FCMToken.user_id == seeker_id) & FCMToken.token.is_not(None)
+                SeekerFCM,
+                (SeekerFCM.user_id == SeekerUser.id)
+                & SeekerFCM.token.is_not(None),
             )
-            # Use a literal select_from so SQLAlchemy has a base table
+            .where(SeekerUser.id == seeker_id)
         )
 
-        row = result.first()
-        if not row:
+        rows = result.all()
+        if not rows:
             return None
 
         return BroadcastClaimNotificationData(
-            seeker_fcm_token=row.seeker_fcm_token,
-            seeker_preferred_lang=row.preferred_lang or "bn",
-            provider_name_en=row.provider_name_en,
-            provider_name_bn=row.provider_name_bn or row.provider_name_en,
+            seeker_fcm_tokens=[
+                row.seeker_fcm_token
+                for row in rows
+                if row.seeker_fcm_token
+            ],
+            seeker_preferred_lang=rows[0].seeker_preferred_lang or "bn",
+            provider_name_en=rows[0].provider_name_en,
+            provider_name_bn=(
+                rows[0].provider_name_bn or rows[0].provider_name_en
+            ),
         )
 
     async def get_completed_notification_data(
