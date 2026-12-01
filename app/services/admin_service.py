@@ -131,8 +131,9 @@ class AdminService:
                     provider_profile
                 )
 
-                logger.info(
-                    f"Admin approved verification for provider {provider_id}")
+                if (not updated_provider_profile):
+                    raise DomainIntegrityError(
+                        t("verification_status_update_failed", lang))
             else:
                 if not data.rejection_reason:
                     raise DomainValidationError(
@@ -141,6 +142,9 @@ class AdminService:
                 updated_provider_profile = await admin_repo.reject_verification(
                     provider_profile=provider_profile, reason=data.rejection_reason
                 )
+                if not updated_provider_profile:
+                    raise DomainIntegrityError(
+                        t("verification_status_update_failed", lang))
                 logger.info(
                     f"Admin rejected verification for provider {provider_id}: "
                     f"{data.rejection_reason}"
@@ -148,7 +152,7 @@ class AdminService:
 
             await db.commit()
 
-            # Fetch provider's FCM token and language preference
+            # Send the status update to every registered device for the provider.
             from app.models.fcm_token import FCMToken
             from sqlalchemy import select
 
@@ -156,16 +160,16 @@ class AdminService:
                 select(FCMToken.token, User.preferred_lang)
                 .join(User, FCMToken.user_id == User.id)
                 .where(FCMToken.user_id == provider_id)
-                .limit(1)
+                .where(FCMToken.token.is_not(None))
             )
-            token_row = token_result.first()
-            if token_row:
+            token_rows = token_result.all()
+            for token_row in token_rows:
                 if data.verification_status == VerificationStatus.APPROVED:
                     await NotificationService.send_verification_approved(
                         provider_fcm_token=token_row.token,
                         preferred_lang=token_row.preferred_lang or "bn",
                     )
-                else:
+                elif data.verification_status == VerificationStatus.REJECTED:
                     await NotificationService.send_verification_rejected(
                         provider_fcm_token=token_row.token,
                         preferred_lang=token_row.preferred_lang or "bn",
@@ -193,8 +197,8 @@ class AdminService:
 
             return VerificationActionResponse(
                 user_id=provider_id,
-                verification_status=provider_profile.verification_status,
-                verification_level=provider_profile.verification_level,
+                verification_status=updated_provider_profile.verification_status,
+                verification_level=updated_provider_profile.verification_level,
                 message=t("verification_updated", lang),
             )
         except IntegrityError as e:
