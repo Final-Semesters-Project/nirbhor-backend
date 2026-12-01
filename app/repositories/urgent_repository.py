@@ -66,16 +66,16 @@ class UrgentBroadcastRepository:
         longitude: float,
         skill_id: int,
         radius_km: int = 3
-    ) -> list[str]:
+    ) -> list[tuple[str, str]]:
         """
         Find FCM tokens for providers within radius_km who have smartphones.
-        Returns list of token strings for batch FCM send.
+        Returns (token, preferred language) pairs for batch FCM sends.
         """
         seeker_point = ST_SetSRID(ST_MakePoint(longitude, latitude), 4326)
         radius_m = radius_km * 1000
 
         result = await self.db.execute(
-            select(FCMToken.token)
+            select(FCMToken.token, User.preferred_lang)
             # FCMToken → ProviderProfile (same user_id)
             .join(ProviderProfile, FCMToken.user_id == ProviderProfile.user_id)
             # ProviderProfile → User (to check is_active)
@@ -107,7 +107,10 @@ class UrgentBroadcastRepository:
             # Deduplicate — a provider with multiple skills would appear multiple times
             .distinct(FCMToken.token)
         )
-        return [row.token for row in result.all()]
+        return [
+            (row.token, row.preferred_lang or "bn")
+            for row in result.all()
+        ]
 
     async def claim_a_broadcast_by_provider(
         self,
