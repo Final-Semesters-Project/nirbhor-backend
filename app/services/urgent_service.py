@@ -42,12 +42,12 @@ class UrgentService:
             raise DomainValidationError(t("invalid_skill_ids", lang))
 
         # 1. Eligibility check first. Nothing is inserted if nobody can be reached.
-        tokens = await urgent_repo.get_nearby_fcm_tokens(
+        recipients = await urgent_repo.get_nearby_fcm_tokens(
             latitude=data.latitude, longitude=data.longitude,
             skill_id=data.skill_id, radius_km=3,
         )
 
-        if not tokens:
+        if not recipients:
             logger.error(
                 f"Urgent request by {seeker_id}: no reachable providers, no broadcast created")
             return UrgentBroadcastCreateResponse(
@@ -72,14 +72,13 @@ class UrgentService:
         # 3. Fire FCM to all nearby providers simultaneously
 
         logger.info(
-            f"Urgent broadcast {broadcast.id}: sending FCM to {len(tokens)} providers"
+            f"Urgent broadcast {broadcast.id}: sending FCM to {len(recipients)} devices"
         )
         await NotificationService.send_urgent_broadcast_to_providers(
-            tokens=tokens,
+            recipients=recipients,
             broadcast_id=broadcast.id,
             skill_name_en=skill_name_en,
             skill_name_bn=skill_name_bn,
-            preferred_lang=lang,
         )
 
         return UrgentBroadcastCreateResponse(

@@ -283,61 +283,64 @@ class NotificationService:
 
     @staticmethod
     async def send_urgent_broadcast_to_providers(
-        tokens: list[str],
+        recipients: list[tuple[str, str]],
         broadcast_id: UUID,
         skill_name_en: str,
         skill_name_bn: str,
-        preferred_lang: str,
     ) -> None:
         """
-        Send high-priority FCM to all nearby providers simultaneously.
-        Uses MulticastMessage for batch delivery (up to 500 tokens per call).
-        Still uses run_in_executor because send_each_for_multicast is also sync.
+        Send high-priority FCM grouped by providers' preferred language.
+        Multicast messages share one notification payload, so each language
+        needs its own multicast send.
         """
-        if not tokens:
+        if not recipients:
             return
 
-        title = "জরুরি কাজ!" if preferred_lang == "bn" else "Urgent Job!"
-        body = (
-            f"{skill_name_bn} দরকার। এখনই গ্রহণ করুন। "
-            if preferred_lang == "bn"
-            else f"{skill_name_en} is Needed urgently. Tap to accept."
-        )
+        tokens_by_language: dict[str, list[str]] = {"bn": [], "en": []}
+        for token, preferred_lang in recipients:
+            language = "bn" if preferred_lang == "bn" else "en"
+            tokens_by_language[language].append(token)
 
-        message = messaging.MulticastMessage(
-            tokens=tokens,
-            data={
-                "type": "URGENT_BROADCAST",
-                "broadcast_id": str(broadcast_id),
-                "skill_name_en": skill_name_en,
-                "skill_name_bn": skill_name_bn,
-            },
-            notification=messaging.Notification(
-                title=title,
-                # For MulticastMessage we can't personalize per-token language
-                # Use Bangla as default since majority of providers are Bangla-speaking
-                # The data payload lets the app override this if needed
-                body=body,
-            ),
-            android=messaging.AndroidConfig(priority="high"),
-            apns=messaging.APNSConfig(
-                headers={"apns-priority": "10"}
-            ),
-        )
         loop = asyncio.get_event_loop()
-        try:
-            response = await loop.run_in_executor(
-                None,
-                messaging.send_each_for_multicast,
-                message
+        for preferred_lang, tokens in tokens_by_language.items():
+            if not tokens:
+                continue
+
+            title = "জরুরি কাজ!" if preferred_lang == "bn" else "Urgent Job!"
+            body = (
+                f"{skill_name_bn} দরকার। এখনই গ্রহণ করুন। "
+                if preferred_lang == "bn"
+                else f"{skill_name_en} is Needed urgently. Tap to accept."
             )
-            logger.info(
-                f"Urgent broadcast FCM: {response.success_count} sent, "
-                f"{response.failure_count} failed out of {len(tokens)} tokens"
+
+            message = messaging.MulticastMessage(
+                tokens=tokens,
+                data={
+                    "type": "URGENT_BROADCAST",
+                    "broadcast_id": str(broadcast_id),
+                    "skill_name_en": skill_name_en,
+                    "skill_name_bn": skill_name_bn,
+                    "preferred_lang": preferred_lang,
+                },
+                notification=messaging.Notification(title=title, body=body),
+                android=messaging.AndroidConfig(priority="high"),
+                apns=messaging.APNSConfig(headers={"apns-priority": "10"}),
             )
-        except Exception as e:
-            # FCM failure must never crash the booking flow
-            logger.error(f"FCM urgent broadcast failed: {e}")
+            try:
+                response = await loop.run_in_executor(
+                    None,
+                    messaging.send_each_for_multicast,
+                    message,
+                )
+                logger.info(
+                    f"Urgent broadcast FCM ({preferred_lang}): "
+                    f"{response.success_count} sent, "
+                    f"{response.failure_count} failed out of {len(tokens)} tokens"
+                )
+            except Exception as e:
+                logger.error(
+                    f"Urgent broadcast FCM failed ({preferred_lang}): {e}"
+                )
 
     # ── Verification approved (called from request handler) ───────────────────
     @staticmethod
