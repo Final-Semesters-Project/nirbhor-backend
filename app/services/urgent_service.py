@@ -192,17 +192,17 @@ class UrgentService:
             provider_id=provider_id,
         )
 
-        if notification_data and notification_data.seeker_fcm_token:
+        if notification_data and notification_data.seeker_fcm_tokens:
             await NotificationService.send_broadcast_claimed_to_seeker(
-                seeker_fcm_token=notification_data.seeker_fcm_token,
+                seeker_fcm_tokens=notification_data.seeker_fcm_tokens,
                 provider_name_en=notification_data.provider_name_en,
                 provider_name_bn=notification_data.provider_name_bn,
                 preferred_lang=notification_data.seeker_preferred_lang,
             )
         else:
             logger.warning(
-                f"No FCM token for seeker {broadcast.seeker_id} "
-                f"— skipping claim notification"
+                f"No claim notification data or FCM tokens for seeker "
+                f"{broadcast.seeker_id} — skipping claim notification"
             )
 
         return (
@@ -418,9 +418,9 @@ class UrgentService:
         if changed:
             data = await urgent_repo.get_claim_notification_data(
                 seeker_id=broadcast.seeker_id, provider_id=provider_id)
-            if data and data.seeker_fcm_token:
+            if data and data.seeker_fcm_tokens:
                 await NotificationService.send_broadcast_cancelled_to_seeker(
-                    seeker_fcm_token=data.seeker_fcm_token,
+                    seeker_fcm_tokens=data.seeker_fcm_tokens,
                     provider_name_en=data.provider_name_en,
                     provider_name_bn=data.provider_name_bn,
                     preferred_lang=data.seeker_preferred_lang,

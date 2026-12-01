@@ -176,17 +176,17 @@ class NotificationService:
 
     @staticmethod
     async def send_broadcast_claimed_to_seeker(
-        seeker_fcm_token: str,
+        seeker_fcm_tokens: list[str],
         provider_name_en: str,
         provider_name_bn: str,
         preferred_lang: str,
     ) -> None:
         """
         Called from urgent_service.claim_broadcast() during an HTTP request.
-        MUST use run_in_executor (via _send) — blocking here delays the
-        HTTP response and all concurrent requests.
+        FCM sends are synchronous, so run them in an executor to avoid
+        blocking the event loop.
         """
-        if not seeker_fcm_token:
+        if not seeker_fcm_tokens:
             return
 
         title = "প্রোভাইডার পাওয়া গেছে!" if preferred_lang == "bn" else "Provider Found!"
@@ -196,51 +196,91 @@ class NotificationService:
             else f"{provider_name_en} accepted your request."
         )
 
-        await NotificationService._send(
-            message=messaging.Message(
-                token=seeker_fcm_token,
-                data={
-                    "type":             "BROADCAST_CLAIMED",
-                    "provider_name_en": provider_name_en,
-                    "provider_name_bn": provider_name_bn,
-                    "preferred_lang":   preferred_lang,
-                },
-                notification=messaging.Notification(
-                    title=title,
-                    body=body,
-                )
-            ))
-        logger.info(
-            f"Broadcast for FCM token: {seeker_fcm_token} claimed by {provider_name_en}")
+        message = messaging.MulticastMessage(
+            tokens=seeker_fcm_tokens,
+            data={
+                "type": "BROADCAST_CLAIMED",
+                "provider_name_en": provider_name_en,
+                "provider_name_bn": provider_name_bn,
+                "preferred_lang": preferred_lang,
+            },
+            notification=messaging.Notification(title=title, body=body),
+            android=messaging.AndroidConfig(priority="high"),
+            apns=messaging.APNSConfig(headers={"apns-priority": "10"}),
+        )
+        loop = asyncio.get_running_loop()
+        try:
+            response = await loop.run_in_executor(
+                None,
+                messaging.send_each_for_multicast,
+                message,
+            )
+            logger.info(
+                f"Broadcast claimed FCM: {response.success_count} sent, "
+                f"{response.failure_count} failed out of {len(seeker_fcm_tokens)} tokens"
+            )
+            for index, send_response in enumerate(response.responses):
+                if not send_response.success:
+                    logger.warning(
+                        f"Broadcast claimed FCM failed for seeker token "
+                        f"index {index}: {send_response.exception}"
+                    )
+        except Exception as e:
+            logger.opt(exception=e).error(
+                "Broadcast claimed FCM send failed"
+            )
 
     @staticmethod
     async def send_broadcast_cancelled_to_seeker(
-        seeker_fcm_token: str,
+        seeker_fcm_tokens: list[str],
         provider_name_en: str,
         provider_name_bn: str,
         preferred_lang: str,
         broadcast_id: UUID,
     ) -> None:
         """Tells the seeker their accepted urgent job was cancelled so they can request again."""
-        if not seeker_fcm_token:
+        if not seeker_fcm_tokens:
             return
 
         title = "প্রোভাইডার জরুরী কাজ বাতিল করেছেন" if preferred_lang == "bn" else "Provider cancelled urgent job"
         body = (f"{provider_name_bn} আসতে পারছেন না। অনুগ্রহ করে নতুন জরুরি অনুরোধ পাঠান।" if preferred_lang == "bn"
                 else f"{provider_name_en} can no longer come. Please send a new urgent request.")
-        await NotificationService._send(
-            message=messaging.Message(
-                token=seeker_fcm_token,
-                data={
-                    "type": "BROADCAST_CANCELLED_BY_PROVIDER",
-                    "broadcast_id": str(broadcast_id),
-                    "provider_name_en": provider_name_en,
-                    "provider_name_bn": provider_name_bn,
-                    "preferred_lang": preferred_lang,
-                },
-                notification=messaging.Notification(title=title, body=body),
-            ))
-        logger.info(f"Broadcast {broadcast_id}: provider-cancelled push sent")
+        message = messaging.MulticastMessage(
+            tokens=seeker_fcm_tokens,
+            data={
+                "type": "BROADCAST_CANCELLED_BY_PROVIDER",
+                "broadcast_id": str(broadcast_id),
+                "provider_name_en": provider_name_en,
+                "provider_name_bn": provider_name_bn,
+                "preferred_lang": preferred_lang,
+            },
+            notification=messaging.Notification(title=title, body=body),
+            android=messaging.AndroidConfig(priority="high"),
+            apns=messaging.APNSConfig(headers={"apns-priority": "10"}),
+        )
+        loop = asyncio.get_running_loop()
+        try:
+            response = await loop.run_in_executor(
+                None,
+                messaging.send_each_for_multicast,
+                message,
+            )
+            logger.info(
+                f"Broadcast {broadcast_id} cancelled FCM: "
+                f"{response.success_count} sent, "
+                f"{response.failure_count} failed out of {len(seeker_fcm_tokens)} tokens"
+            )
+            for index, send_response in enumerate(response.responses):
+                if not send_response.success:
+                    logger.warning(
+                        f"Broadcast {broadcast_id} cancellation FCM failed "
+                        f"for seeker token index {index}: "
+                        f"{send_response.exception}"
+                    )
+        except Exception as e:
+            logger.opt(exception=e).error(
+                f"Broadcast {broadcast_id} cancellation FCM send failed"
+            )
 
     @staticmethod
     async def send_broadcast_completed(
