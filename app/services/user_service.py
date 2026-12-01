@@ -1,8 +1,15 @@
+from time import clock_getres
+
+from asyncpg import ForeignKeyViolationError, UniqueViolationError
 from fastapi import HTTPException, status
+from loguru import logger
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.exceptions import DomainIntegrityError, DomainValidationError
 from app.core.geo import to_lat_lng
 from app.core.i18n import t
 from app.core.cache import UserCacheService
+from app.core.integrity_error_parser import parse_integrity_error
 from app.core.security import Security
 from app.models.user_model import Role, User
 from app.repositories.provider_repository import ProviderRepository
@@ -157,15 +164,64 @@ class UserService:
         data: PreferredLanguageToggleSchema,
         current_user: User, db: AsyncSession, lang: str
     ):
-        user_repo = UserRepository(db)
+        try:
+            user_repo = UserRepository(db)
 
-        # update user preferred language
-        await user_repo.update(
-            instance=current_user, preferred_lang=data.preferred_language
-        )
-        await db.commit()
+            user = await db.get(User, current_user.id)
+            if user is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=t("user_not_found", lang),
+                )
 
-        # Keep subsequent authenticated requests using the latest user data.
-        UserCacheService.set(str(current_user.id), current_user)
+            updated_user = await user_repo.update(
+                instance=user, preferred_lang=data.preferred_language
+            )
+            await db.commit()
 
-        return t("language_updated", lang)
+            UserCacheService.set(str(updated_user.id), updated_user)
+
+            return t("language_updated", lang)
+        except IntegrityError as e:
+            await db.rollback()
+            raw = str(e.orig) if e.orig else str(e)
+            readable = parse_integrity_error(raw, lang)
+
+            # e.orig may be a string (SQLAlchemy asyncpg dialect behaviour) or
+            # the actual asyncpg exception — handle both cases
+            is_fk = (
+                isinstance(e.orig, ForeignKeyViolationError)
+                or "ForeignKeyViolationError" in raw
+            )
+            is_unique = (
+                isinstance(e.orig, UniqueViolationError)
+                or "UniqueViolationError" in raw
+            )
+
+            # unwrap the original asyncpg exception to route correctly
+            if is_fk:
+                logger.warning(
+                    f"FK violation in user language update: {raw}")
+                raise DomainValidationError(
+                    error_message=readable,
+                    raw_error=raw
+                )
+            if is_unique:
+                logger.warning(
+                    f"Unique violation in user language update: {raw}")
+                raise DomainIntegrityError(
+                    error_message=readable,
+                    raw_error=raw
+                )
+
+            logger.error(
+                f"IntegrityError in user language update: {raw}")
+            raise DomainIntegrityError(
+                error_message=readable, raw_error=raw)
+        except (DomainIntegrityError, DomainValidationError):
+            # let domain exceptions bubble up untouched to the global handler
+            raise
+        except Exception as e:
+            await db.rollback()
+            logger.error(f"Unexpected error in user language update: {e}")
+            raise
