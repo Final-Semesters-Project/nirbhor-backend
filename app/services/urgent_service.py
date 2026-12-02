@@ -145,40 +145,34 @@ class UrgentService:
         urgent_repo = UrgentBroadcastRepository(db)
         user_repo = UserRepository(db)
 
-        broadcast = await urgent_repo.claim_a_broadcast_by_provider(broadcast_id, provider_id)
+        broadcast, just_claimed = await urgent_repo.claim_a_broadcast_by_provider(broadcast_id, provider_id)
 
         if not broadcast:
             raise DomainValidationError(t("broadcast_not_found", lang))
-
-        if broadcast.status in (BroadcastStatus.EXPIRED, BroadcastStatus.CANCELLED):
-            raise DomainValidationError(t("broadcast_not_found", lang))
-
-        if broadcast.status == BroadcastStatus.CLAIMED:
-            if broadcast.claimed_by_provider_id != provider_id:
-                # Someone else claimed it first
-                raise DomainIntegrityError(
-                    t("broadcast_already_claimed", lang))
 
         seeker = await user_repo.get_by_id(broadcast.seeker_id)
 
         if not seeker:
             raise DomainIntegrityError(t("seeker_not_found", lang))
 
-        # If broadcast was already claimed or expired by the time we locked it
-        if broadcast.status == BroadcastStatus.CLAIMED:
-            if broadcast.claimed_by_provider_id == provider_id:
-                # This provider already claimed it (duplicate tap) — idempotent OK
-                # Fetch seeker for the response (no FCM — already sent on first claim)
-                await db.commit()
-                return (
-                    ClaimedBroadcastResponseToProvider(
+        seeker_name = (
+            seeker.name_bn or seeker.name_en) if lang == "bn" else seeker.name_en
+
+        if not just_claimed:
+            if broadcast.status == BroadcastStatus.CLAIMED:
+                if broadcast.claimed_by_provider_id == provider_id:
+                    # Duplicate tap by the winner: idempotent OK, no second push.
+                    await db.commit()
+                    return ClaimedBroadcastResponseToProvider(
                         broadcast_id=broadcast.id,
                         status=BroadcastStatus.CLAIMED,
-                        seeker_phone=seeker.phone_en if seeker else "",
-                        seeker_name=((seeker.name_bn or seeker.name_en) if lang ==
-                                     "bn" else seeker.name_en) if seeker else "",
+                        seeker_phone=seeker.phone_en,
+                        seeker_name=seeker_name,
                     )
-                )
+                raise DomainIntegrityError(
+                    t("broadcast_already_claimed", lang))
+            # EXPIRED / CANCELLED / COMPLETED
+            raise DomainValidationError(t("broadcast_not_found", lang))
 
         # ── Successful first claim ────────────────────────────────────────────────
         await db.commit()
@@ -210,9 +204,7 @@ class UrgentService:
                 broadcast_id=broadcast.id,
                 status=broadcast.status,
                 seeker_phone=seeker.phone_en,
-                seeker_name=(
-                    (seeker.name_bn or seeker.name_en) if lang ==
-                    "bn" else seeker.name_en) if seeker else "",
+                seeker_name=seeker_name,
             )
         )
 

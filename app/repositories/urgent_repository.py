@@ -116,10 +116,13 @@ class UrgentBroadcastRepository:
         self,
         broadcast_id: UUID,
         provider_id: UUID,
-    ) -> UrgentBroadcast | None:
+    ) -> tuple[UrgentBroadcast | None, bool]:
         """
-        Atomic claim with pessimistic lock.
-        Returns the broadcast if successfully claimed, None if already taken.
+        Atomic claim with pessimistic lock (FOR UPDATE).
+        Returns (broadcast, just_claimed):
+        - (None, False)      broadcast does not exist
+        - (broadcast, False) status was not BROADCASTING (already claimed / expired / cancelled / completed) -- caller decides which error to raise
+        - (broadcast, True)  THIS transaction moved BROADCASTING -> CLAIMED
         """
         # with_for_update() locks the row until this transaction commits
         result = await self.db.execute(
@@ -130,18 +133,18 @@ class UrgentBroadcastRepository:
         broadcast = result.scalar_one_or_none()
 
         if not broadcast:
-            return None
+            return None, False
 
         if broadcast.status != BroadcastStatus.BROADCASTING:
             # Already claimed or expired — return the broadcast so the service
             # can produce the right error message
-            return broadcast
+            return broadcast, False
 
         broadcast.status = BroadcastStatus.CLAIMED
         broadcast.claimed_by_provider_id = provider_id
         await self.db.flush()
 
-        return broadcast
+        return broadcast, True
 
     async def get_by_id_for_update(
         self, broadcast_id: UUID
