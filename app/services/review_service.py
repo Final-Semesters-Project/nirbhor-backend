@@ -110,7 +110,7 @@ class ReviewService:
         def transform(row):
             review, seeker = row
 
-            reviewer_name = (seeker.name_bn if lang == "bn" else seeker.name_en) if review.is_anonymous else (
+            reviewer_name = (seeker.name_bn if lang == "bn" else seeker.name_en) if review.is_anonymous == False else (
                 "Anonymous" if lang == "en" else "অজ্ঞাতনামা")
             return reviewListItem(
                 comment=review.comment,
