@@ -58,7 +58,7 @@ async def provider_completed_bookings(
     db: AsyncSession = Depends(get_db_session),
     lang: str = Depends(get_lang),
 ):
-    """Provider's 'Incoming Bookings' tab — shows only IN_PROGRESS bookings."""
+    """Provider's 'Completed Bookings' list"""
     return await BookingService.get_providers_completed_bookings(
         provider_id=current_user.id,
         db=db,
