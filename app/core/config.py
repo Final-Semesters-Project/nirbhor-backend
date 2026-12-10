@@ -27,7 +27,10 @@ class Settings(BaseSettings):
     SUPER_ADMIN_PHONE: str
     SUPER_ADMIN_PASSWORD: SecretStr
 
-    ANTHROPIC_API_KEY: str = ""
+    AI_API_KEY: str = ""
+    AI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    AI_MODEL: str = "gemini-3.5-flash-lite"
+    AI_FALLBACK_MODEL: str = "gemini-flash-latest"
 
     APP_ENV: str
     STAGING_API_KEY: SecretStr | None = None

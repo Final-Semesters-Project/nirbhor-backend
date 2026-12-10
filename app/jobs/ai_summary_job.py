@@ -1,7 +1,5 @@
 import asyncio
 from datetime import datetime, timezone, timedelta
-import json
-from anthropic.types import TextBlock
 from loguru import logger
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,15 +7,14 @@ from app.db.session import AsyncSessionLocal
 from app.models.provider_profile_model import ProviderProfile
 from app.models.review_model import Review
 from app.core.config import settings
+from app.services.llm_client import generate_bilingual_summary
 
 
 # ── Constants ──────────────────────────────────────────────────────────────────
 MIN_REVIEWS_FOR_SUMMARY = 10
 SUMMARY_COOL_DOWN_DAYS = 14    # don't regenerate within 2 weeks
-# must have 3 NEW reviews since last summary to bother regenerating
+# must have 5 NEW reviews since last summary to bother regenerating
 REVIEWS_NEEDED_TO_REGENERATE = 5
-# cheapest model, sufficient for summarization
-ANTHROPIC_MODEL = "claude-haiku-4-5"
 MAX_REVIEWS_TO_SEND = 30    # cap — don't send 500 reviews to the API
 JOB_TIMEOUT_SECONDS = 300   # 5 minutes max for the entire job
 
@@ -36,9 +33,8 @@ async def generate_ai_review_summaries():
        This prevents wasting API calls when nothing meaningful has changed.
     4. Only sends the 30 most recent reviews to the API (lightweight)
 
-    Why Haiku and not Sonnet?
-    Summarization is a simple task. Haiku costs ~20x less than Sonnet
-    and produces identical quality for "summarize these reviews in 2 sentences."
+    Which AI model?
+    Set by env variables AI_MODEL (and optional AI_FALLBACK_MODEL). Summarization is a simple task, so a small/fast model is enough. Transient errors (e.g. HTTP 503 "model is overloaded") are retried inside llm_client.py.
     """
 
     logger.info("AI summary job: starting")
@@ -174,9 +170,12 @@ async def _generate_summary_for_provider(
         for row in reviews
     )
 
-    summary_en, summary_bn = await _call_anthropic(
-        provider_id=profile.user_id,
-        review_text=review_text,
+    summary_en, summary_bn = await generate_bilingual_summary(
+        review_text,
+        api_key=settings.AI_API_KEY,
+        base_url=settings.AI_BASE_URL,
+        model=settings.AI_MODEL,
+        fallback_model=settings.AI_FALLBACK_MODEL or None,
     )
 
     if not summary_en:
@@ -188,65 +187,3 @@ async def _generate_summary_for_provider(
     logger.info(
         f"AI summary: generated for {profile.user_id} using {len(reviews)} reviews"
     )
-
-
-async def _call_anthropic(
-    provider_id,
-    review_text: str,
-) -> tuple[str | None, str | None]:
-    """
-    Calls Anthropic API synchronously via run_in_executor.
-    Returns (summary_en, summary_bn) or (None, None) on any failure.
-    """
-    import anthropic
-
-    prompt = f"""
-    You are summarizing worker reviews for a labor marketplace in Bangladesh.
-
-    Reviews:
-    {review_text}
-
-    Write exactly 2 sentences summarizing what customers commonly say.
-    Be specific. Mention both strengths and any repeated concerns if present.
-
-    Respond ONLY with valid JSON, no other text:
-    {{"en": "English summary.", "bn": "বাংলা সারসংক্ষেপ।"}}
-    """
-
-    def _sync_call() -> str:
-        client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
-        response = client.messages.create(
-            model=ANTHROPIC_MODEL,
-            max_tokens=300,
-            messages=[{"role": "user", "content": prompt}],
-        )
-
-        # Safely find the first TextBlock in the content list
-        # first_block = response.content[0]
-        if response.content[0].type == "text":
-            return response.content[0].text
-
-        return ""  # Fallback if no text block was returned
-
-    loop = asyncio.get_event_loop()
-    raw = ""  # initialize before try so it's always bound
-    try:
-        raw = await loop.run_in_executor(None, _sync_call)
-        data = json.loads(raw.strip())
-        en = data.get("en", "").strip()
-        bn = data.get("bn", "").strip() or None
-        if not en:
-            logger.warning(
-                f"AI summary: empty response for provider {provider_id}")
-            return None, None
-        return en, bn
-    except json.JSONDecodeError:
-        logger.error(
-            f"AI summary: invalid JSON for provider {provider_id}: {raw[:100]!r}"
-        )
-        return None, None
-    except Exception as e:
-        logger.opt(exception=e).error(
-            f"AI summary: API call failed for provider {provider_id}"
-        )
-        return None, None
