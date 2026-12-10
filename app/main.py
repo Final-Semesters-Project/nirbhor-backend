@@ -1,3 +1,4 @@
+from zoneinfo import ZoneInfo
 from loguru import logger
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -12,8 +13,6 @@ from app.core.rate_limiter import rate_limit_exceeded_handler, limiter
 from app.db.seed import seed_categories_and_skills, create_admin_users, seed_load_test_provider, seed_load_test_seeker
 from app.db.session import AsyncSessionLocal
 from app.jobs.provider_trust_job import evaluate_provider_trust
-
-# TODO: use UptimeRobot to keep Render app alive
 
 app_kwargs = {}
 
@@ -41,7 +40,7 @@ async def lifespan(app: FastAPI):
     from app.core.cache import TokenBlockListService
     from app.jobs.cloudinary_cleanup_job import cleanup_orphan_cloudinary_images
 
-    scheduler = AsyncIOScheduler()
+    scheduler = AsyncIOScheduler(timezone=ZoneInfo("Asia/Dhaka"))
 
     # send notifications to seekers for INITIATED bookings
     scheduler.add_job(
@@ -82,7 +81,7 @@ async def lifespan(app: FastAPI):
     # generate AI review summaries every Sunday at 2 AM
     scheduler.add_job(
         generate_ai_review_summaries, "cron",
-        day_of_week="sun", hour=2, minute=0, max_instances=1
+        day_of_week="fri", hour=2, minute=0, max_instances=1
     )
 
     # clean up cloudinary orphan images every Sunday at 3 AM
@@ -175,7 +174,7 @@ async def health_check(request: Request):
 
 
 # register exception handlers to format all exceptions (pydantic, starlette, etc) to same format
-register_exception_handlers(app)
+# register_exception_handlers(app)
 
 app.include_router(api_router, prefix="/api/v1")
 
