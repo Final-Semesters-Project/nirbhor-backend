@@ -40,7 +40,7 @@ async def get_categories_for_admin(
     db: AsyncSession = Depends(get_db_session),
     # lang: str = Depends(get_lang),
 ):
-    """All categories for the seeker home page dropdown."""
+    """All categories with both names for the admin dashboard."""
     return await CategoryService.get_all_categories_for_admin(db=db)
 
 

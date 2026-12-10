@@ -1,8 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Response, Request
-from loguru import logger
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.dependencies import get_current_admin, get_current_admin_or_super_admin
-from app.core.i18n import MESSAGES, get_lang
+from app.api.dependencies import get_current_admin_or_super_admin
+from app.core.i18n import get_lang
 from app.db.session import get_db_session
 from app.models.user_model import User
 from app.schemas.skill_schema import (
@@ -23,7 +22,7 @@ router = APIRouter(prefix="/skill", tags=["Skill Management"])
 )
 async def create_new_skill(
     data: SkillCreateSchema,
-    current_user: User = Depends(get_current_admin),
+    current_user: User = Depends(get_current_admin_or_super_admin),
     db: AsyncSession = Depends(get_db_session),
     lang: str = Depends(get_lang),
 ):
@@ -49,7 +48,7 @@ async def get_skills_for_admin(
     db: AsyncSession = Depends(get_db_session),
     # lang: str = Depends(get_lang),
 ):
-    """All categories for the seeker home page dropdown."""
+    """All skills with both names for the admin dashboard."""
     return await SkillService.get_all_skills_for_admin(category_id=category_id, db=db)
 
 
