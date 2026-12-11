@@ -395,9 +395,11 @@ class AdminService:
 
             provider_profile_detail = ProviderProfileDetailForAdmin(
                 total_bookings=data["total_bookings"],
-                average_rating=round(profile.average_rating, 2),
-                verification_level=profile.verification_level.value,
-                verification_status=profile.verification_status.value,
+                average_rating=(round(profile.average_rating, 2)
+                                if profile.average_rating is not None
+                                else None),
+                verification_level=profile.verification_level.value if profile.verification_level else None,
+                verification_status=profile.verification_status.value if profile.verification_status else None,
                 ai_review_summary_en=profile.ai_review_summary_en,
                 ai_review_summary_bn=profile.ai_review_summary_bn,
                 has_smartphone=profile.has_smartphone,

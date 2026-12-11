@@ -67,6 +67,7 @@ MESSAGES = {
         "nid_already_verified": "NID already verified. Can not upload again.",
         "booking_wrong_status": "This booking cannot be updated at this stage.",
         "can_not_update_booking": "You are not authorized to update this booking.",
+        "can_not_update_lang": "You are not authorized to update language.",
         "too_many_open_bookings": "You already have an open booking. Please answer or cancel it first.",
         "provider_unavailable": "This provider is currently unavailable.",
         "broadcast_not_found": "Broadcast not found or already expired.",
@@ -118,6 +119,7 @@ MESSAGES = {
 
     },
     "bn": {
+        "can_not_update_lang": "আপনার ভাষা আপডেট করার অনুমতি নেই।",
         "verification_status_update_failed": "স্ট্যাটাস পরিবর্তন সফল হয়নি।",
         "skill_updated": "স্কিল পরিবর্তন সফল হয়েছে।",
         "no_fields_to_update": "কোনো ফিল্ড পরিবর্তন করা হয়নি।",
