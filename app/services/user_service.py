@@ -164,6 +164,14 @@ class UserService:
         data: PreferredLanguageToggleSchema,
         current_user: User, db: AsyncSession, lang: str
     ):
+        supported_user_roles = [Role.PROVIDER, Role.SEEKER]
+
+        if current_user.role not in supported_user_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=t("can_not_update_lang", lang),
+            )
+
         try:
             user_repo = UserRepository(db)
 
