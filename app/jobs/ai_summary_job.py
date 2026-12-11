@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone, timedelta
+import hashlib
 from loguru import logger
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,6 +8,7 @@ from app.db.session import AsyncSessionLocal
 from app.models.provider_profile_model import ProviderProfile
 from app.models.review_model import Review
 from app.core.config import settings
+from app.models.user_model import User
 from app.services.llm_client import generate_bilingual_summary
 
 
@@ -170,12 +172,33 @@ async def _generate_summary_for_provider(
         for row in reviews
     )
 
+    # ADDED: load the worker's name so the summary is about THIS worker.
+    # (A separate small query: profile.user would be a lazy-load, which does not work with async sessions.)
+    name_row = (
+        await db.execute(
+            select(User.name_en, User.name_bn).where(
+                User.id == profile.user_id)
+        )
+    ).one_or_none()
+    name_en = name_row.name_en if name_row else None
+    name_bn = name_row.name_bn if name_row else None
+
+    # REMOVED:
+    # summary_en, summary_bn = await generate_bilingual_summary(
+    #     review_text,
+    #     api_key=settings.AI_API_KEY,
+    #     base_url=settings.AI_BASE_URL,
+    #     model=settings.AI_MODEL,
+    #     fallback_model=settings.AI_FALLBACK_MODEL or None,
+    # )
     summary_en, summary_bn = await generate_bilingual_summary(
         review_text,
         api_key=settings.AI_API_KEY,
         base_url=settings.AI_BASE_URL,
         model=settings.AI_MODEL,
         fallback_model=settings.AI_FALLBACK_MODEL or None,
+        provider_name_en=name_en,     # ADDED
+        provider_name_bn=name_bn,     # ADDED
     )
 
     if not summary_en:
@@ -184,6 +207,13 @@ async def _generate_summary_for_provider(
     profile.ai_review_summary_en = summary_en
     profile.ai_review_summary_bn = summary_bn
     profile.ai_summary_generated_at = datetime.now(timezone.utc)
+    # REMOVED:
+    # logger.info(
+    #     f"AI summary: generated for {profile.user_id} using {len(reviews)} reviews"
+    # )
+    # ADDED: input_hash = fingerprint of the review text sent to the AI. If two providers show the SAME hash,
+    # they have identical review comments, and identical summaries are then expected.
+    input_hash = hashlib.sha1(review_text.encode("utf-8")).hexdigest()[:8]
     logger.info(
-        f"AI summary: generated for {profile.user_id} using {len(reviews)} reviews"
+        f"AI summary: generated for {profile.user_id} using {len(reviews)} reviews (input hash {input_hash})"
     )

@@ -78,10 +78,10 @@ async def lifespan(app: FastAPI):
         "interval", minutes=30
     )
 
-    # generate AI review summaries every Sunday at 2 AM
+    # TODO: generate AI review summaries every Sunday at 2 AM
     scheduler.add_job(
         generate_ai_review_summaries, "cron",
-        day_of_week="fri", hour=2, minute=0, max_instances=1
+        day_of_week="fri", hour=15, minute=10, max_instances=1
     )
 
     # clean up cloudinary orphan images every Sunday at 3 AM
