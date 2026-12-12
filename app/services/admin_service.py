@@ -348,6 +348,7 @@ class AdminService:
         page_size: int = 20,
         role_filter: Role | None = None,
         is_active_filter: bool | None = None,
+        needs_review_filter: bool | None = None,
     ) -> PageResponse[AdminUserListItem]:
         repo = AdminRepository(db)
 
@@ -366,7 +367,8 @@ class AdminService:
 
         return await paginate(
             db=db,
-            stmt=repo.get_users_stmt(role_filter, is_active_filter),
+            stmt=repo.get_users_stmt(
+                role_filter, is_active_filter, needs_review_filter),
             pk_col=User.id,
             page=page,
             page_size=page_size,
