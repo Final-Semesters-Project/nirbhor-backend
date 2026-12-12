@@ -4,6 +4,7 @@ from typing import Sequence
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from app.models.review_model import Review
 from app.models.seeker_profile_model import SeekerProfile
 from app.repositories.base_repository import BaseRepository
 from sqlalchemy import and_, case, select, func
@@ -15,6 +16,11 @@ from app.models.provider_profile_model import (
 )
 from app.models.booking_model import Booking
 from app.models.user_report_model import UserReport, ReportStatus
+
+
+# To filter provider in admins user management with low rating
+LOW_RATING_THRESHOLD = 2.5
+LOW_RATING_MIN_REVIEWS = 5
 
 
 class AdminRepository(BaseRepository):
@@ -97,20 +103,6 @@ class AdminRepository(BaseRepository):
         result = await self.db.execute(self.get_pending_verifications_stmt())
         return result.all()
 
-    # async def get_provider_for_verification(
-    #     self,
-    #     provider_id: UUID
-    # ) -> tuple[User, ProviderProfile] | None:
-    #     result = await self.db.execute(
-    #         select(User, ProviderProfile)
-    #         .join(ProviderProfile, User.id == ProviderProfile.user_id)
-    #         .where(User.id == provider_id)
-    #     )
-    #     row = result.first()
-    #     if row is None:
-    #         return None
-    #     return (row[0], row[1])
-
     async def approve_verification(
         self, provider_profile: ProviderProfile
     ) -> ProviderProfile:
@@ -185,11 +177,8 @@ class AdminRepository(BaseRepository):
         self,
         role_filter: Role | None = None,
         is_active_filter: bool | None = None,
+        needs_review_filter: bool | None = None,
     ):
-        """
-        Single model query → select(User).
-        Each row is a User object (not a tuple) → access with row.name_en etc.
-        """
         stmt = select(User).order_by(User.created_at.desc()).where(
             and_(
                 User.role != Role.ADMIN,
@@ -200,6 +189,23 @@ class AdminRepository(BaseRepository):
             stmt = stmt.where(User.role == role_filter)
         if is_active_filter is not None:
             stmt = stmt.where(User.is_active == is_active_filter)
+        if needs_review_filter:
+            review_count = (
+                select(func.count(Review.id))
+                .where(Review.reviewee_id == User.id)
+                .correlate(User)
+                .scalar_subquery()
+            )
+            stmt = stmt.where(
+                User.role == Role.PROVIDER,
+                User.is_active.is_(True),
+                User.id.in_(
+                    select(ProviderProfile.user_id).where(
+                        ProviderProfile.average_rating < LOW_RATING_THRESHOLD
+                    )
+                ),
+                review_count >= LOW_RATING_MIN_REVIEWS
+            )
         return stmt
 
     async def get_users(
@@ -207,11 +213,6 @@ class AdminRepository(BaseRepository):
         role_filter: Role | None = None,
         is_active_filter: bool | None = None,
     ) -> Sequence[User]:
-        # stmt = select(User).order_by(User.created_at.desc())
-        # if role_filter:
-        #     stmt = stmt.where(User.role == role_filter)
-        # if is_active_filter is not None:
-        #     stmt = stmt.where(User.is_active == is_active_filter)
         result = await self.db.execute(
             self.get_users_stmt(
                 role_filter=role_filter, is_active_filter=is_active_filter
@@ -285,23 +286,7 @@ class AdminRepository(BaseRepository):
                 ProviderProfile.average_rating.is_not(None)
             )
         )
-        # seeker_count = await self.db.scalar(
-        #     select(func.count()).select_from(
-        #         User).where(User.role == Role.SEEKER)
-        # )
-        # provider_count = await self.db.scalar(
-        #     select(func.count()).select_from(
-        #         User).where(User.role == Role.PROVIDER)
-        # )
-        # active_providers = await self.db.scalar(
-        #     select(func.count())
-        #     .select_from(User)
-        #     .where(User.role == Role.PROVIDER)
-        #     .where(User.last_active_at >= now - timedelta(days=30))
-        # )
 
-        # Bookings per week for last 8 weeks
-        # DATE_TRUNC groups timestamps into week buckets
         from sqlalchemy import text
 
         weekly_result = await self.db.execute(

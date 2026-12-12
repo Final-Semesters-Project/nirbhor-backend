@@ -2,15 +2,21 @@ import asyncio
 from uuid import UUID
 from firebase_admin import messaging
 from loguru import logger
+from sqlalchemy import delete
 
+from app.db.session import AsyncSessionLocal
+from app.models.fcm_token import FCMToken
 from app.models.user_model import Role
 from app.repositories.booking_repository import BookingFollowupData
+
+STALE_TOKEN_ERRORS = (messaging.UnregisteredError,
+                      messaging.SenderIdMismatchError)
 
 
 class NotificationService:
 
     @staticmethod
-    async def _send(message: messaging.Message) -> None:
+    async def _send(message: messaging.Message) -> bool:
         """
         Sends a Firebase message without blocking the event loop.
 
@@ -19,16 +25,25 @@ class NotificationService:
         event loop while waiting for the FCM HTTP response.
 
         All public methods call this instead of messaging.send() directly.
+
+        returns True when FCM accepted the message, False otherwise
+        (callers that ignore the result keep working exactly as before).
         """
         loop = asyncio.get_event_loop()
         try:
             await loop.run_in_executor(None, messaging.send, message)
-        except messaging.UnregisteredError:
+            return True
+        except STALE_TOKEN_ERRORS:
             # Token is stale — app was uninstalled or token rotated
             # Logged here; callers don't need to handle this case
-            logger.warning("Stale FCM token — message not delivered")
+            logger.warning("Stale FCM token — deleting it")
+
+            if message.token:
+                await NotificationService._delete_stale_tokens([message.token])
+            return False
         except Exception as e:
             logger.opt(exception=e).error("FCM send failed")
+            return False
 
     # ── Booking followup ──────────────────────────────────────────────────────
 
@@ -377,6 +392,11 @@ class NotificationService:
                     f"{response.success_count} sent, "
                     f"{response.failure_count} failed out of {len(tokens)} tokens"
                 )
+                stale = [
+                    token for token, r in zip(tokens, response.responses)
+                    if not r.success and isinstance(r.exception, STALE_TOKEN_ERRORS)
+                ]
+                await NotificationService._delete_stale_tokens(stale)
             except Exception as e:
                 logger.error(
                     f"Urgent broadcast FCM failed ({preferred_lang}): {e}"
@@ -447,3 +467,56 @@ class NotificationService:
                 apns=messaging.APNSConfig(headers={"apns-priority": "5"}),
             ))
         logger.info(f"Verification rejected FCM sent to: {provider_fcm_token}")
+
+    @staticmethod
+    async def send_stay_visible_ping(
+        fcm_token: str,
+        preferred_lang: str,
+        provider_id: UUID,
+    ) -> bool:
+        """
+        'Seekers are looking for workers in your area! Tap to confirm you are still available.'
+
+        No special API call is needed when the provider taps it: opening the app makes an authenticated
+        request, and the last_active_at middleware (6-hour throttle) refreshes the timestamp.
+        Returns True if FCM accepted the message (the job then records the ping time).
+        """
+        bn = preferred_lang == "bn"
+        title = "এখনও কাজের জন্য প্রস্তুত?" if bn else "Still available for work?"
+        body = (
+            "আপনার এলাকায় গ্রাহকরা কর্মী খুঁজছেন! আপনি এখনও প্রস্তুত থাকলে এখানে ট্যাপ করুন।"
+            if bn
+            else "Seekers are looking for workers in your area! Tap here to confirm you are still available."
+        )
+        sent = await NotificationService._send(
+            message=messaging.Message(
+                token=fcm_token,
+                data={
+                    "type": "STAY_VISIBLE",
+                    "preferred_lang": "bn" if bn else "en",
+                },
+                notification=messaging.Notification(title=title, body=body),
+                # not urgent: normal priority saves battery
+                android=messaging.AndroidConfig(priority="normal"),
+            )
+        )
+        if sent:
+            logger.info(f"Stay-visible ping sent to provider {provider_id}")
+        return sent
+
+    @staticmethod
+    async def _delete_stale_tokens(tokens: list[str]) -> None:
+        """
+        removes FCM tokens that Firebase reported as dead.
+        Uses its OWN database session, so it can never interfere with the caller's transaction.
+        Never raises: a failed cleanup must not break the notification flow.
+        """
+        if not tokens:
+            return
+        try:
+            async with AsyncSessionLocal() as db:
+                result = await db.execute(delete(FCMToken).where(FCMToken.token.in_(tokens)))
+                await db.commit()
+            logger.info(f"Removed {result.rowcount} stale FCM token(s)")
+        except Exception as e:
+            logger.opt(exception=e).error("Could not delete stale FCM tokens")

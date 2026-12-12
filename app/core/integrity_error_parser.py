@@ -19,9 +19,6 @@ def parse_integrity_error(error_msg: str, lang: str = "en") -> str:
     if "user_sessions_refresh_token_key" in error_msg:
         return t("duplicate_refresh_token_error", lang)
 
-    if "app_versions_platform_key" in error_msg:
-        return t("duplicate_version_platform_key_error", lang)
-
     # ── FK violations ──────────────────────────────────────────────
     if "provider_skill_links_skill_id_fkey" in error_msg:
         return t("invalid_skill", lang)
