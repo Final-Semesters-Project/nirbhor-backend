@@ -64,10 +64,6 @@ class User(UUIDMixin, TimestampMixin, Base):
         String, unique=True, nullable=True, index=True
     )  # Firebase phone/google auth UID
 
-    google_email: Mapped[EmailStr | None] = mapped_column(
-        String, unique=True, nullable=True, index=True
-    )  # Linked Google account email
-
     # 1-1 relationship to provider profile (let us do user.provider_profile)
     provider_profile: Mapped["ProviderProfile | None"] = relationship(  # type: ignore
         back_populates="user",
