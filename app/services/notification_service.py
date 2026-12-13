@@ -1,9 +1,10 @@
 import asyncio
+from typing import Any, cast
 from uuid import UUID
 from firebase_admin import messaging
 from loguru import logger
 from sqlalchemy import delete
-
+from sqlalchemy.engine import CursorResult
 from app.db.session import AsyncSessionLocal
 from app.models.fcm_token import FCMToken
 from app.models.user_model import Role
@@ -515,7 +516,11 @@ class NotificationService:
             return
         try:
             async with AsyncSessionLocal() as db:
-                result = await db.execute(delete(FCMToken).where(FCMToken.token.in_(tokens)))
+                # result = await db.execute(delete(FCMToken).where(FCMToken.token.in_(tokens)))
+                result = cast(
+                    "CursorResult[Any]",
+                    await db.execute(delete(FCMToken).where(FCMToken.token.in_(tokens))),
+                )
                 await db.commit()
             logger.info(f"Removed {result.rowcount} stale FCM token(s)")
         except Exception as e:
