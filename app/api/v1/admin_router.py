@@ -87,7 +87,6 @@ async def list_reports(
     ),
     _: User = Depends(get_current_admin_or_super_admin),
     db: AsyncSession = Depends(get_db_session),
-    # lang: str = Depends(get_lang),
 ):
     return await AdminService.get_reports(
         db=db, status_filter=status, page=page, page_size=page_size
@@ -125,6 +124,8 @@ async def list_users(
         None, description="Filter: seeker and provider. No Admin and Super Admin will be shown"),
     is_active: bool | None = Query(
         None, description="Filter by active status"),
+    needs_review: bool | None = Query(
+        None, description="true = active providers with average rating below 2.5 and at least 5 reviews"),
     _: User = Depends(get_current_admin_or_super_admin),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -132,6 +133,7 @@ async def list_users(
         db=db,
         role_filter=role,
         is_active_filter=is_active,
+        needs_review_filter=needs_review,
         page=page,
         page_size=page_size,
     )

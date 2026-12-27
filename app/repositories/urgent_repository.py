@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from uuid import UUID
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from app.models.fcm_token import FCMToken
@@ -18,10 +18,23 @@ from app.models.user_model import User
 @dataclass
 class BroadcastClaimNotificationData:
     """Everything needed to notify the seeker after a successful claim."""
-    seeker_fcm_token: str | None
+    seeker_fcm_tokens: list[str]
     seeker_preferred_lang: str
     provider_name_en: str
     provider_name_bn: str
+
+
+@dataclass
+class BroadcastCompletedNotificationData:
+    """Everything needed to notify the seeker + Provider after a completion."""
+    seeker_fcm_token: str | None
+    provider_fcm_token: str | None
+    seeker_preferred_lang: str
+    provider_preferred_lang: str
+    provider_name_en: str
+    provider_name_bn: str
+    seeker_name_en: str
+    seeker_name_bn: str
 
 
 class UrgentBroadcastRepository:
@@ -53,16 +66,16 @@ class UrgentBroadcastRepository:
         longitude: float,
         skill_id: int,
         radius_km: int = 3
-    ) -> list[str]:
+    ) -> list[tuple[str, str]]:
         """
         Find FCM tokens for providers within radius_km who have smartphones.
-        Returns list of token strings for batch FCM send.
+        Returns (token, preferred language) pairs for batch FCM sends.
         """
         seeker_point = ST_SetSRID(ST_MakePoint(longitude, latitude), 4326)
         radius_m = radius_km * 1000
 
         result = await self.db.execute(
-            select(FCMToken.token)
+            select(FCMToken.token, User.preferred_lang)
             # FCMToken → ProviderProfile (same user_id)
             .join(ProviderProfile, FCMToken.user_id == ProviderProfile.user_id)
             # ProviderProfile → User (to check is_active)
@@ -94,16 +107,22 @@ class UrgentBroadcastRepository:
             # Deduplicate — a provider with multiple skills would appear multiple times
             .distinct(FCMToken.token)
         )
-        return [row.token for row in result.all()]
+        return [
+            (row.token, row.preferred_lang or "bn")
+            for row in result.all()
+        ]
 
     async def claim_a_broadcast_by_provider(
         self,
         broadcast_id: UUID,
         provider_id: UUID,
-    ) -> UrgentBroadcast | None:
+    ) -> tuple[UrgentBroadcast | None, bool]:
         """
-        Atomic claim with pessimistic lock.
-        Returns the broadcast if successfully claimed, None if already taken.
+        Atomic claim with pessimistic lock (FOR UPDATE).
+        Returns (broadcast, just_claimed):
+        - (None, False)      broadcast does not exist
+        - (broadcast, False) status was not BROADCASTING (already claimed / expired / cancelled / completed) -- caller decides which error to raise
+        - (broadcast, True)  THIS transaction moved BROADCASTING -> CLAIMED
         """
         # with_for_update() locks the row until this transaction commits
         result = await self.db.execute(
@@ -114,18 +133,60 @@ class UrgentBroadcastRepository:
         broadcast = result.scalar_one_or_none()
 
         if not broadcast:
-            return None
+            return None, False
 
         if broadcast.status != BroadcastStatus.BROADCASTING:
             # Already claimed or expired — return the broadcast so the service
             # can produce the right error message
-            return broadcast
+            return broadcast, False
 
         broadcast.status = BroadcastStatus.CLAIMED
         broadcast.claimed_by_provider_id = provider_id
         await self.db.flush()
 
-        return broadcast
+        return broadcast, True
+
+    async def get_by_id_for_update(
+        self, broadcast_id: UUID
+    ) -> UrgentBroadcast | None:
+        result = await self.db.execute(
+            select(UrgentBroadcast)
+            .where(UrgentBroadcast.id == broadcast_id)
+            .with_for_update()
+        )
+        return result.scalar_one_or_none()
+
+    async def complete_a_broadcast(
+        self,
+        broadcast_id: UUID
+    ) -> tuple[UrgentBroadcast | None, bool]:
+        """
+        Atomic completion with pessimistic row lock (FOR UPDATE).
+        Returns (broadcast, just_completed):
+          - (None, False) if broadcast does not exist
+          - (broadcast, False) if status was not CLAIMED (already completed, cancelled, expired, or still broadcasting)
+          - (broadcast, True) if this transaction transitioned CLAIMED -> COMPLETED
+        """
+        # with_for_update() locks the row until this transaction commits
+        result = await self.db.execute(
+            select(UrgentBroadcast)
+            .where(UrgentBroadcast.id == broadcast_id)
+            .with_for_update()
+        )
+        broadcast = result.scalar_one_or_none()
+
+        if not broadcast:
+            return None, False
+
+        if broadcast.status != BroadcastStatus.CLAIMED:
+            return broadcast, False
+
+        broadcast.status = BroadcastStatus.COMPLETED
+        broadcast.completed_at = datetime.now(timezone.utc)
+
+        await self.db.flush()
+
+        return broadcast, True
 
     async def get_claim_notification_data(
         self,
@@ -138,43 +199,100 @@ class UrgentBroadcastRepository:
         """
         SeekerUser = aliased(User, name="seeker_user")
         ProviderUser = aliased(User, name="provider_user")
+        SeekerFCM = aliased(FCMToken, name="seeker_fcm")
 
         result = await self.db.execute(
             select(
-                FCMToken.token.label("seeker_fcm_token"),
-                SeekerUser.preferred_lang,
+                SeekerFCM.token.label("seeker_fcm_token"),
+                SeekerUser.preferred_lang.label("seeker_preferred_lang"),
                 ProviderUser.name_en.label("provider_name_en"),
                 ProviderUser.name_bn.label("provider_name_bn"),
             )
-            # Get seeker user row
-            .join(SeekerUser,   SeekerUser.id == seeker_id)
+            .select_from(SeekerUser)
+            .join(ProviderUser, ProviderUser.id == provider_id)
+            .outerjoin(
+                SeekerFCM,
+                (SeekerFCM.user_id == SeekerUser.id)
+                & SeekerFCM.token.is_not(None),
+            )
+            .where(SeekerUser.id == seeker_id)
+        )
+
+        rows = result.all()
+        if not rows:
+            return None
+
+        return BroadcastClaimNotificationData(
+            seeker_fcm_tokens=[
+                row.seeker_fcm_token
+                for row in rows
+                if row.seeker_fcm_token
+            ],
+            seeker_preferred_lang=rows[0].seeker_preferred_lang or "bn",
+            provider_name_en=rows[0].provider_name_en,
+            provider_name_bn=(
+                rows[0].provider_name_bn or rows[0].provider_name_en
+            ),
+        )
+
+    async def get_completed_notification_data(
+        self,
+        seeker_id: UUID,
+        provider_id: UUID,
+    ) -> BroadcastCompletedNotificationData | None:
+        """
+        Fetch seeker + provider names, languages, and FCM tokens in one query
+        using distinct aliases for both users and both FCM token joins.
+        """
+        SeekerUser = aliased(User, name="seeker_user")
+        ProviderUser = aliased(User, name="provider_user")
+        SeekerFCM = aliased(FCMToken, name="seeker_fcm")
+        ProviderFCM = aliased(FCMToken, name="provider_fcm")
+
+        result = await self.db.execute(
+            select(
+                SeekerFCM.token.label("seeker_fcm_token"),
+                ProviderFCM.token.label("provider_fcm_token"),
+                SeekerUser.preferred_lang.label("seeker_preferred_lang"),
+                ProviderUser.preferred_lang.label("provider_preferred_lang"),
+                ProviderUser.name_en.label("provider_name_en"),
+                ProviderUser.name_bn.label("provider_name_bn"),
+                SeekerUser.name_en.label("seeker_name_en"),
+                SeekerUser.name_bn.label("seeker_name_bn"),
+            )
+            .select_from(SeekerUser)
             # Get provider user row
             .join(ProviderUser, ProviderUser.id == provider_id)
-            # LEFT JOIN FCMToken — seeker might not have a token registered
             .outerjoin(
-                FCMToken,
-                (FCMToken.user_id == seeker_id) & FCMToken.token.is_not(None)
+                SeekerFCM,
+                (SeekerFCM.user_id == SeekerUser.id) & SeekerFCM.token.is_not(None)
             )
-            # Use a literal select_from so SQLAlchemy has a base table
-            .select_from(SeekerUser)
+            .outerjoin(
+                ProviderFCM,
+                (ProviderFCM.user_id == ProviderUser.id) & ProviderFCM.token.is_not(None)
+            ).where(SeekerUser.id == seeker_id)
         )
 
         row = result.first()
         if not row:
             return None
 
-        return BroadcastClaimNotificationData(
+        return BroadcastCompletedNotificationData(
             seeker_fcm_token=row.seeker_fcm_token,
-            seeker_preferred_lang=row.preferred_lang or "bn",
+            provider_fcm_token=row.provider_fcm_token,
+            seeker_preferred_lang=row.seeker_preferred_lang or "bn",
+            provider_preferred_lang=row.provider_preferred_lang or "bn",
             provider_name_en=row.provider_name_en,
             provider_name_bn=row.provider_name_bn or row.provider_name_en,
+            seeker_name_en=row.seeker_name_en,
+            seeker_name_bn=row.seeker_name_bn or row.seeker_name_en,
         )
 
     async def get_broadcast_by_id(self, broadcast_id: UUID) -> UrgentBroadcast | None:
         """Fetch a broadcast for the detail view."""
         result = await self.db.execute(
             select(UrgentBroadcast).where(UrgentBroadcast.id == broadcast_id).where(
-                UrgentBroadcast.status != BroadcastStatus.EXPIRED)
+                UrgentBroadcast.status != BroadcastStatus.EXPIRED).where(UrgentBroadcast.status.notin_([BroadcastStatus.EXPIRED, BroadcastStatus.CANCELLED]))
         )
         return result.scalar_one_or_none()
 
@@ -266,7 +384,87 @@ class UrgentBroadcastRepository:
                 UrgentBroadcast.seeker_id == seeker_id,
                 UrgentBroadcast.status == BroadcastStatus.BROADCASTING,
             )
-            .values(status=BroadcastStatus.EXPIRED)
+            .values(status=BroadcastStatus.CANCELLED)
             .returning(UrgentBroadcast.id)
         )
         return result.scalar_one_or_none() is not None
+
+    def _skill_name_col(self, lang: str):
+        return Skill.name_bn if lang == "bn" else Skill.name_en
+
+    def get_seeker_broadcasts_stmt(
+        self, seeker_id: UUID, lang: str,
+        status: BroadcastStatus | None = None,
+        active_only: bool = False
+    ):
+        ClaimedProvider = aliased(User, name="claimed_provider")
+        provider_name = (func.coalesce(ClaimedProvider.name_bn, ClaimedProvider.name_en)
+                         if lang == "bn" else ClaimedProvider.name_en)
+        stmt = (
+            select(
+                UrgentBroadcast,
+                self._skill_name_col(lang).label("skill_name"),
+                provider_name.label("provider_name"),
+                ClaimedProvider.phone_en.label("provider_phone"),
+            )
+            .join(Skill, Skill.id == UrgentBroadcast.skill_id)
+            .outerjoin(ClaimedProvider, ClaimedProvider.id == UrgentBroadcast.claimed_by_provider_id)
+            .where(UrgentBroadcast.seeker_id == seeker_id)
+            .order_by(UrgentBroadcast.created_at.desc(), UrgentBroadcast.id.desc())
+        )
+        if active_only:
+            stmt = stmt.where(UrgentBroadcast.status.in_(
+                [BroadcastStatus.BROADCASTING, BroadcastStatus.CLAIMED]))
+        elif status:
+            stmt = stmt.where(UrgentBroadcast.status == status)
+        return stmt
+
+    def get_provider_broadcasts_stmt(
+        self, provider_id: UUID, lang: str,
+        status: BroadcastStatus | None = None,
+        active_only: bool = False
+    ):
+        SeekerUser = aliased(User, name="seeker_user")
+        seeker_name = (func.coalesce(SeekerUser.name_bn, SeekerUser.name_en)
+                       if lang == "bn" else SeekerUser.name_en)
+        stmt = (
+            select(
+                UrgentBroadcast,
+                self._skill_name_col(lang).label("skill_name"),
+                seeker_name.label("seeker_name"),
+                SeekerUser.phone_en.label("seeker_phone"),
+            )
+            .join(Skill, Skill.id == UrgentBroadcast.skill_id)
+            .join(SeekerUser, SeekerUser.id == UrgentBroadcast.seeker_id)
+            .where(UrgentBroadcast.claimed_by_provider_id == provider_id)
+            .order_by(UrgentBroadcast.created_at.desc(), UrgentBroadcast.id.desc())
+        )
+        if active_only:
+            stmt = stmt.where(UrgentBroadcast.status ==
+                              BroadcastStatus.CLAIMED)
+        elif status:
+            stmt = stmt.where(UrgentBroadcast.status == status)
+        return stmt
+
+    async def cancel_claimed_broadcast_by_provider(
+        self, broadcast_id: UUID, provider_id: UUID,
+    ) -> tuple[UrgentBroadcast | None, bool]:
+        """
+        Locks the row (same pessimistic lock as claim). Cancels only if the broadcast
+        is CLAIMED by this provider. Returns (broadcast, changed).
+        None means not found or not this provider's job.
+        """
+        result = await self.db.execute(
+            select(UrgentBroadcast)
+            .where(UrgentBroadcast.id == broadcast_id)
+            .with_for_update()
+        )
+        broadcast = result.scalar_one_or_none()
+        if not broadcast or broadcast.claimed_by_provider_id != provider_id:
+            return None, False
+        if broadcast.status != BroadcastStatus.CLAIMED:
+            return broadcast, False
+        broadcast.status = BroadcastStatus.CANCELLED
+        broadcast.cancelled_at = datetime.now(timezone.utc)
+        await self.db.flush()
+        return broadcast, True

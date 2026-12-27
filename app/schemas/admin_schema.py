@@ -1,7 +1,7 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StringConstraints
 from uuid import UUID
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from app.models.provider_profile_model import VerificationLevel, VerificationStatus
 from app.models.user_model import Role
@@ -90,7 +90,7 @@ class AdminUserListItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class AdminUserDetail(AdminUserListItem):
+class ProviderProfileDetailForAdmin(BaseModel):
     """Extended detail for single user view."""
     total_bookings: int
     average_rating: float | None    # providers only
@@ -99,13 +99,32 @@ class AdminUserDetail(AdminUserListItem):
     photo_url: str | None
     nid_url_front: str | None
     nid_url_back: str | None
-    base_location: str | None
+    latitude: float | None = None
+    longitude: float | None = None
+    base_address: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=5, max_length=255)] | None = None
     working_radius_km: int | None
     has_smartphone: bool | None
     warning_status: bool | None
     ai_review_summary_en: str | None
     ai_review_summary_bn: str | None
 
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SeekerProfileDetailForAdmin(BaseModel):
+    """Extended detail for single user view."""
+    photo_url: str | None
+    latitude: float | None = None
+    longitude: float | None = None
+    home_address: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=5, max_length=255)] | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdminUserDetail(AdminUserListItem):
+    user_profile: ProviderProfileDetailForAdmin | SeekerProfileDetailForAdmin | None
     model_config = ConfigDict(from_attributes=True)
 
 

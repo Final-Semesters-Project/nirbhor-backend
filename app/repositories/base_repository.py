@@ -22,6 +22,9 @@ class BaseRepository(Generic[ModelType]):
     async def get_by_id(self, id: uuid.UUID) -> ModelType | None:
         return await self.db.get(self.model, id)
 
+    async def get_by_numbered_id(self, id: int) -> ModelType | None:
+        return await self.db.get(self.model, id)
+
     async def create(self, **kwargs) -> ModelType:
         instance = self.model(**kwargs)  # keyword arguments
         self.db.add(instance)

@@ -1,3 +1,5 @@
+from time import clock_getres
+
 from asyncpg import ForeignKeyViolationError, UniqueViolationError
 from fastapi import HTTPException, status
 from loguru import logger
@@ -7,7 +9,7 @@ from app.core.exceptions import DomainIntegrityError, DomainValidationError
 from app.core.i18n import t
 from app.core.integrity_error_parser import parse_integrity_error
 from app.repositories.category_repository import CategoryRepository
-from app.schemas.category_schema import CategoryCreateSchema, CategoryResponse
+from app.schemas.category_schema import CategoryCreateSchema, CategoryResponse, CategoryResponseForAdmin, CategoryUpdateSchema
 
 
 class CategoryService:
@@ -97,3 +99,48 @@ class CategoryService:
             )
             for c in categories
         ]
+
+    @staticmethod
+    async def get_all_categories_for_admin(
+        db: AsyncSession
+    ) -> list[CategoryResponseForAdmin]:
+        repo = CategoryRepository(db)
+        categories = await repo.get_all_categories()
+
+        return [
+            CategoryResponseForAdmin.model_validate(category)
+            for category in categories
+        ]
+
+    @staticmethod
+    async def update_category(
+        category_id: int,
+        data: CategoryUpdateSchema,
+        db: AsyncSession,
+        lang: str
+    ) -> dict:
+        repo = CategoryRepository(db)
+
+        # check if category already exists
+        category = await repo.get_by_numbered_id(id=category_id)
+
+        if not category:
+            logger.error(f"Category not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=t("category_not_found", lang),
+            )
+
+        data_dict = data.model_dump(exclude_unset=True)
+
+        if not data_dict:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=t("no_fields_to_update", lang),
+            )
+
+        await repo.update(instance=category, **data_dict)
+        await db.commit()
+        return {
+            "message": t("category_updated", lang),
+        }

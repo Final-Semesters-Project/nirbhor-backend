@@ -70,7 +70,9 @@ class ProviderService:
             photo_url=provider.photo_url,
             is_available=provider.is_available,
             verification_level=provider.verification_level,
-            average_rating=provider.average_rating,
+            average_rating=(round(provider.average_rating, 2)
+                            if provider.average_rating is not None
+                            else None),
             ai_review_summary=localized_summary,
             working_radius_km=provider.working_radius_km,
             skills=[

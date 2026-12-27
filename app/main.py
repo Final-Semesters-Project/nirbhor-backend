@@ -1,3 +1,4 @@
+from zoneinfo import ZoneInfo
 from loguru import logger
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -12,8 +13,7 @@ from app.core.rate_limiter import rate_limit_exceeded_handler, limiter
 from app.db.seed import seed_categories_and_skills, create_admin_users, seed_load_test_provider, seed_load_test_seeker
 from app.db.session import AsyncSessionLocal
 from app.jobs.provider_trust_job import evaluate_provider_trust
-
-# TODO: use UptimeRobot to keep Render app alive
+from app.jobs.stay_visible_job import send_stay_visible_pings
 
 app_kwargs = {}
 
@@ -41,12 +41,12 @@ async def lifespan(app: FastAPI):
     from app.core.cache import TokenBlockListService
     from app.jobs.cloudinary_cleanup_job import cleanup_orphan_cloudinary_images
 
-    scheduler = AsyncIOScheduler()
+    scheduler = AsyncIOScheduler(timezone=ZoneInfo("Asia/Dhaka"))
 
     # send notifications to seekers for INITIATED bookings
     scheduler.add_job(
         send_booking_followup_notifications,
-        "interval", minutes=5, max_instances=1
+        "cron", minute="0, 30", max_instances=1, coalesce=True
     )
 
     # set the created broadcasts to EXPIRED if they're older than 5 minutes
@@ -58,7 +58,7 @@ async def lifespan(app: FastAPI):
     # send Seeker notifications to ask if the booking is complete
     scheduler.add_job(
         send_completion_prompts,
-        "interval", hours=1,  max_instances=1
+        "cron", minute="0, 30",  max_instances=1, coalesce=True
     )
 
     # expires the INITIATED bookings older than 48 hours
@@ -95,6 +95,11 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(
         evaluate_provider_trust,
         "cron", hour=1, minute=30, max_instances=1
+    )
+
+    scheduler.add_job(
+        send_stay_visible_pings,
+        "cron", hour=10, minute=0, max_instances=1, coalesce=True
     )
 
     # start the scheduler
@@ -175,7 +180,7 @@ async def health_check(request: Request):
 
 
 # register exception handlers to format all exceptions (pydantic, starlette, etc) to same format
-register_exception_handlers(app)
+# register_exception_handlers(app)
 
 app.include_router(api_router, prefix="/api/v1")
 

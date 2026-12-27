@@ -1,3 +1,5 @@
+import resource
+import time
 from typing import Literal
 from uuid import UUID
 from asyncpg import ForeignKeyViolationError, UniqueViolationError
@@ -5,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from loguru import logger
 from app.core.cache import UserCacheService
+from app.core.geo import to_lat_lng
 from app.core.integrity_error_parser import parse_integrity_error
 from app.core.paginator import paginate
 from app.models.provider_profile_model import VerificationStatus
@@ -14,6 +17,8 @@ from app.repositories.provider_repository import ProviderRepository
 from app.repositories.super_admin_repository import SuperAdminRepository
 from app.schemas.admin_schema import (
     AdminDashboardResponse,
+    ProviderProfileDetailForAdmin,
+    SeekerProfileDetailForAdmin,
     VerificationListItem,
     VerificationActionSchema,
     VerificationActionResponse,
@@ -37,7 +42,7 @@ class AdminService:
     # ================ Signed URL Generation for Cloudinary ================
 
     @staticmethod
-    def get_signed_nid_url(public_id: str | None, expires_in: int = 300) -> str | None:
+    def get_signed_nid_url(public_id: str | None) -> str | None:
         """
         Generates a signed URL valid for expires_in seconds (default 5 minutes).
         Returns None if public_id is None.
@@ -45,12 +50,15 @@ class AdminService:
         """
         if not public_id:
             return None
-        url, _ = cloudinary.utils.cloudinary_url(
+
+        url = cloudinary.utils.private_download_url(
             public_id,
-            # FIXME: type was added because cloudinary assumes the image is public by default
             type="authenticated",
-            sign_url=True,
-            secure=True,
+            format="webp",
+            resource_type="image",
+            expires_at=int(time.time()) + 300,
+            # sign_url=True,
+            # secure=True,
             # expires_at is not directly supported in Python SDK this way
             # The URL is signed with the API secret — Cloudinary validates it
         )
@@ -84,23 +92,6 @@ class AdminService:
                 verification_status=profile.verification_status.value,
                 submitted_at=profile.updated_at or profile.created_at,
             )
-
-        # These are for non-paginated results
-        # rows = await repo.get_pending_verifications()
-        # return [
-        #     VerificationListItem(
-        #         user_id=user.id,
-        #         name=user.name_en,
-        #         phone=user.phone_en,
-        #         photo_url=profile.photo_url,
-        #         nid_url_front=AdminService.get_signed_nid_url(profile.nid_url_front),
-        #         nid_url_back=AdminService.get_signed_nid_url(profile.nid_url_back),
-        #         verification_level=profile.verification_level.value,
-        #         verification_status=profile.verification_status.value,
-        #         submitted_at=profile.updated_at or profile.created_at,
-        #     )
-        #     for user, profile in rows
-        # ]
 
         return await paginate(
             db=db,
@@ -140,8 +131,9 @@ class AdminService:
                     provider_profile
                 )
 
-                logger.info(
-                    f"Admin approved verification for provider {provider_id}")
+                if (not updated_provider_profile):
+                    raise DomainIntegrityError(
+                        t("verification_status_update_failed", lang))
             else:
                 if not data.rejection_reason:
                     raise DomainValidationError(
@@ -150,6 +142,9 @@ class AdminService:
                 updated_provider_profile = await admin_repo.reject_verification(
                     provider_profile=provider_profile, reason=data.rejection_reason
                 )
+                if not updated_provider_profile:
+                    raise DomainIntegrityError(
+                        t("verification_status_update_failed", lang))
                 logger.info(
                     f"Admin rejected verification for provider {provider_id}: "
                     f"{data.rejection_reason}"
@@ -157,7 +152,7 @@ class AdminService:
 
             await db.commit()
 
-            # Fetch provider's FCM token and language preference
+            # Send the status update to every registered device for the provider.
             from app.models.fcm_token import FCMToken
             from sqlalchemy import select
 
@@ -165,16 +160,16 @@ class AdminService:
                 select(FCMToken.token, User.preferred_lang)
                 .join(User, FCMToken.user_id == User.id)
                 .where(FCMToken.user_id == provider_id)
-                .limit(1)
+                .where(FCMToken.token.is_not(None))
             )
-            token_row = token_result.first()
-            if token_row:
+            token_rows = token_result.all()
+            for token_row in token_rows:
                 if data.verification_status == VerificationStatus.APPROVED:
                     await NotificationService.send_verification_approved(
                         provider_fcm_token=token_row.token,
                         preferred_lang=token_row.preferred_lang or "bn",
                     )
-                else:
+                elif data.verification_status == VerificationStatus.REJECTED:
                     await NotificationService.send_verification_rejected(
                         provider_fcm_token=token_row.token,
                         preferred_lang=token_row.preferred_lang or "bn",
@@ -202,8 +197,8 @@ class AdminService:
 
             return VerificationActionResponse(
                 user_id=provider_id,
-                verification_status=provider_profile.verification_status,
-                verification_level=provider_profile.verification_level,
+                verification_status=updated_provider_profile.verification_status,
+                verification_level=updated_provider_profile.verification_level,
                 message=t("verification_updated", lang),
             )
         except IntegrityError as e:
@@ -273,22 +268,6 @@ class AdminService:
                 booking_id=report.booking_id,
                 created_at=report.created_at,
             )
-
-        # for non-paginated results
-        # rows = await repo.get_reports(status_filter)
-        # return [
-        #     ReportListItem(
-        #         report_id=report.id,
-        #         reporter_name=reporter.name_en,
-        #         reported_user_name=reported.name_en,
-        #         reported_user_role=reported.role.value,
-        #         reason=report.reason,
-        #         status=report.status.value,
-        #         booking_id=report.booking_id,
-        #         created_at=report.created_at,
-        #     )
-        #     for report, reporter, reported in rows
-        # ]
 
         return await paginate(
             db=db,
@@ -369,6 +348,7 @@ class AdminService:
         page_size: int = 20,
         role_filter: Role | None = None,
         is_active_filter: bool | None = None,
+        needs_review_filter: bool | None = None,
     ) -> PageResponse[AdminUserListItem]:
         repo = AdminRepository(db)
 
@@ -385,25 +365,10 @@ class AdminService:
                 created_at=row.created_at,
             )
 
-        # These are for non-paginated results
-        # users = await repo.get_users(role_filter, is_active_filter)
-        # return [
-        #     AdminUserListItem(
-        #         user_id=u.id,
-        #         name_en=u.name_en,
-        #         name_bn=u.name_bn,
-        #         phone=u.phone_en,
-        #         role=u.role,
-        #         is_active=u.is_active,
-        #         last_active_at=u.last_active_at,
-        #         created_at=u.created_at,
-        #     )
-        #     for u in users
-        # ]
-
         return await paginate(
             db=db,
-            stmt=repo.get_users_stmt(role_filter, is_active_filter),
+            stmt=repo.get_users_stmt(
+                role_filter, is_active_filter, needs_review_filter),
             pk_col=User.id,
             page=page,
             page_size=page_size,
@@ -422,6 +387,47 @@ class AdminService:
         user = data["user"]
         profile = data["profile"]
 
+        provider_profile_detail = None
+        seeker_profile_detail = None
+
+        if user.role == Role.PROVIDER and profile:
+            point = to_lat_lng(profile.base_location) if profile else None
+
+            lat, lng = point if point else (None, None)
+
+            provider_profile_detail = ProviderProfileDetailForAdmin(
+                total_bookings=data["total_bookings"],
+                average_rating=(round(profile.average_rating, 2)
+                                if profile.average_rating is not None
+                                else None),
+                verification_level=profile.verification_level.value if profile.verification_level else None,
+                verification_status=profile.verification_status.value if profile.verification_status else None,
+                ai_review_summary_en=profile.ai_review_summary_en,
+                ai_review_summary_bn=profile.ai_review_summary_bn,
+                has_smartphone=profile.has_smartphone,
+                latitude=lat,
+                longitude=lng,
+                base_address=profile.base_address,
+                nid_url_back=AdminService.get_signed_nid_url(
+                    profile.nid_back_public_id) if profile.nid_back_public_id else None,
+                nid_url_front=AdminService.get_signed_nid_url(
+                    profile.nid_front_public_id) if profile.nid_front_public_id else None,
+                photo_url=profile.photo_url,
+                warning_status=profile.warning_status,
+                working_radius_km=profile.working_radius_km,
+            )
+
+        if user.role == Role.SEEKER and profile:
+            point = to_lat_lng(profile.home_location) if profile else None
+
+            lat, lng = point if point else (None, None)
+            seeker_profile_detail = SeekerProfileDetailForAdmin(
+                photo_url=profile.photo_url,
+                latitude=lat,
+                longitude=lng,
+                home_address=profile.home_address,
+            )
+
         return AdminUserDetail(
             user_id=user.id,
             name_en=user.name_en,
@@ -431,19 +437,7 @@ class AdminService:
             is_active=user.is_active,
             last_active_at=user.last_active_at,
             created_at=user.created_at,
-            total_bookings=data["total_bookings"],
-            average_rating=profile.average_rating if profile else None,
-            verification_level=profile.verification_level.value if profile else None,
-            verification_status=profile.verification_status.value if profile else None,
-            ai_review_summary_en=profile.ai_review_summary_en if profile else None,
-            ai_review_summary_bn=profile.ai_review_summary_bn if profile else None,
-            has_smartphone=profile.has_smartphone if profile else None,
-            base_location=profile.base_location if profile else None,
-            nid_url_back=profile.nid_url_back if profile else None,
-            nid_url_front=profile.nid_url_front if profile else None,
-            photo_url=profile.photo_url if profile else None,
-            warning_status=profile.warning_status if profile else None,
-            working_radius_km=profile.working_radius_km if profile else None,
+            user_profile=seeker_profile_detail if user.role == Role.SEEKER else provider_profile_detail
         )
 
     @staticmethod

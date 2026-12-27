@@ -140,13 +140,14 @@ class ProviderProfile(TimestampMixin, Base):
         default=None,
     )
 
+    stay_visible_ping_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
+    )
+
     # add skill_links relationship
     skill_links: Mapped[list["ProviderSkillLink"]] = relationship(  # type: ignore
         back_populates="provider",
         cascade="all, delete-orphan",
-    )
-
-    # add teams relationship
-    teams: Mapped[list["Team"]] = relationship(  # type: ignore
-        back_populates="leader",
     )

@@ -167,9 +167,9 @@ class AuthService:
     ) -> AuthResponseSchema:
 
         # re-validate with language context so error messages are translated
-        data = SeekerRegisterSchema.model_validate(
-            data.model_dump(), context={"lang": lang}
-        )
+        # data = SeekerRegisterSchema.model_validate(
+        #     data.model_dump(), context={"lang": lang}
+        # )
 
         # Create an instance of UserRepository
         user_repo = UserRepository(db)
@@ -190,9 +190,10 @@ class AuthService:
                 role=Role.SEEKER,
                 name_en=data.name_en,
                 name_bn=data.name_bn,
+                preferred_lang=data.preferred_lang,
             )
 
-            # create provider profile
+            # create seeker profile
             await seeker_repo.create_profile(
                 user_id=user.id,
                 latitude=data.home_latitude,
@@ -280,6 +281,7 @@ class AuthService:
                 phone_en=data.phone,
                 password_hash=Security.hash_password(data.password),
                 role=Role.PROVIDER,
+                preferred_lang=data.preferred_lang,
             )
 
             # create provider profile

@@ -49,7 +49,7 @@ class ReviewService:
         if existing:
             raise DomainIntegrityError(t("review_already_exists", lang))
 
-        can_post_anonymous = True if reviewer_role == Role.SEEKER else False
+        can_post_anonymous = data.is_anonymous if reviewer_role == Role.SEEKER else False
 
         # 5. Create review
         review = await review_repo.create_review(
@@ -110,8 +110,8 @@ class ReviewService:
         def transform(row):
             review, seeker = row
 
-            reviewer_name = (seeker.name_bn if lang == "bn" else seeker.name_en) if review.is_anonymous else (
-                "Anonymous" if lang == "bn" else "ছদ্মনামা")
+            reviewer_name = (seeker.name_bn if lang == "bn" else seeker.name_en) if review.is_anonymous == False else (
+                "Anonymous" if lang == "en" else "অজ্ঞাতনামা")
             return reviewListItem(
                 comment=review.comment,
                 created_at=review.created_at,
